@@ -184,16 +184,21 @@ public enum AdvancedScopes {
         skinQualification(rgb,settings:settings,advanced:advanced).selected
     }
 
-    private static func skinQualification(_ rgb: SIMD3<Double>, settings: ScopeSettings, advanced a: AdvancedScopeSettings) -> (selected:Bool,deviation:Double) {
+    private static func skinQualification(_ rgb: SIMD3<Double>, settings: ScopeSettings, advanced a: AdvancedScopeSettings,knownLuma:Double?=nil) -> (selected:Bool,deviation:Double) {
         guard rgb.x.isFinite,rgb.y.isFinite,rgb.z.isFinite else { return (false,0) }
-        let y = ColorMath.luma(rgb,space:settings.colorSpace)
+        let y = knownLuma ?? ColorMath.luma(rgb,space:settings.colorSpace)
         let yr = advBounds(a.skinLumaMin,a.skinLumaMax,fallback:(0.05,0.95))
         guard y>=yr.0,y<=yr.1 else { return (false,0) }
-        let hsv = ColorMath.hsv(rgb), sr = advBounds(a.skinSaturationMin,a.skinSaturationMax,fallback:(0.08,0.85))
-        guard hsv.y>0.0001,hsv.y>=sr.0,hsv.y<=sr.1 else { return (false,0) }
+        // CbCr needs only HSV saturation, with the same neutral threshold.
+        let r=max(rgb.x,0),g=max(rgb.y,0),b=max(rgb.z,0)
+        let peak=max(r,max(g,b)),deltaRGB=peak-min(r,min(g,b))
+        guard deltaRGB>1e-12 else {return (false,0)}
+        let saturation=deltaRGB/peak
+        let sr = advBounds(a.skinSaturationMin,a.skinSaturationMax,fallback:(0.08,0.85))
+        guard saturation>0.0001,saturation>=sr.0,saturation<=sr.1 else { return (false,0) }
         let angle: Double,center: Double,tolerance: Double
         if a.skinModel == .hsv {
-            angle = hsv.x*360;center = a.skinHueCenterDegrees.isFinite ? a.skinHueCenterDegrees : 25
+            angle = ColorMath.hsv(rgb).x*360;center = a.skinHueCenterDegrees.isFinite ? a.skinHueCenterDegrees : 25
             tolerance = advClamp(a.skinHueToleranceDegrees,0,180,fallback:25)
         } else {
             let chroma = ColorMath.chroma(rgb,space:settings.colorSpace), radius = hypot(chroma.x,chroma.y)
@@ -262,8 +267,9 @@ public enum AdvancedScopes {
         for y in 0..<height { previewY[min(frame.height-1,Int((Double(y)+0.5)*Double(frame.height)/Double(height)))] = y }
         var sourceBytes = [UInt8](repeating:0,count:width*height*4),skinBytes = sourceBytes
         var skinMask = [UInt8](repeating:0,count:width*height),focusMask = skinMask
-        var previewLuma = [Double](repeating:0,count:width*height)
-        var previewValid = [Bool](repeating:false,count:width*height),previewROI = previewValid
+        let focusCount=outputs.contains(.focus) ? width*height:0
+        var previewLuma = [Double](repeating:0,count:focusCount)
+        var previewValid = [Bool](repeating:false,count:focusCount),previewROI = previewValid
         var rowBlack = [Int](repeating:0,count:frame.height),colBlack = [Int](repeating:0,count:frame.width)
         var blackPixelCount = 0,sampleCount = 0,skinSampleCount = 0
         var points = [SpatialWaveformPoint]();if outputs.contains(.spatial) {points.reserveCapacity(sampleWidth*sampleHeight)}
@@ -275,10 +281,18 @@ public enum AdvancedScopes {
         // Overlay and sampled plots need only the union of their existing
         // grids. Full-resolution QC remains a separate, explicitly demanded pass.
         let inspectInPass=collectQC && qcFrame == nil
+        let allColumns=Array(0..<frame.width)
+        let sampleColumns=Array(stride(from:bounds.x0,to:bounds.x1,by:xStep))
+        let displayColumns=allColumns.filter {previewX[$0]>=0}
+        let bothColumns=allColumns.filter {x in
+            previewX[x]>=0 || (x>=bounds.x0 && x<bounds.x1 && (x-bounds.x0)%xStep==0)
+        }
         for y in 0..<frame.height {
             let sampledRow=y>=bounds.y0 && y<bounds.y1 && (y-bounds.y0)%yStep == 0
             if !inspectInPass && previewY[y]<0 && !sampledRow {continue}
-            for x in 0..<frame.width {
+            let columns=inspectInPass ? allColumns :
+                (previewY[y]<0 ? sampleColumns : (sampledRow ? bothColumns:displayColumns))
+            for x in columns {
                 let insideROI = roiRaster.contains(x:x,y:y)
                 let admitted=selectionMask?.includes(x:x,y:y,frameWidth:frame.width,frameHeight:frame.height) ?? true
                 let sample = insideROI && admitted && (x-bounds.x0)%xStep == 0 && (y-bounds.y0)%yStep == 0
@@ -309,6 +323,9 @@ public enum AdvancedScopes {
                     if luma<lumaRange.0-tolerance { qc.lumaUnderCount += 1 }
                     if luma>lumaRange.1+tolerance { qc.lumaOverCount += 1 }
                 }
+                let selection = (sample || preview && insideROI && admitted)
+                    ? skinQualification(rgb,settings:settings,advanced:a,knownLuma:luma)
+                    : (selected:false,deviation:0.0)
                 if sample {
                     sampleCount += 1
                     if outputs.contains(.satLuma) {
@@ -320,14 +337,13 @@ public enum AdvancedScopes {
                         if pair.outsidePlot { twinOutside += 1 }
                         twin.add(pair.left,color:SIMD3(1,0.6,0.3));twin.add(pair.right,color:SIMD3(0.3,0.7,1))
                     }
-                    if skinQualification(rgb,settings:settings,advanced:a).selected { skinSampleCount += 1 }
+                    if selection.selected { skinSampleCount += 1 }
                     if outputs.contains(.spatial) {points.append(SpatialWaveformPoint(position:SIMD3(Float(Double(x)/Double(max(1,frame.width-1))),Float(Double(y)/Double(max(1,frame.height-1))),advFloat(luma)),color:SIMD3(advFloat(rgb.x),advFloat(rgb.y),advFloat(rgb.z))))}
                 }
                 if preview {
                     let p = py*width+px,o = p*4
-                    previewLuma[p] = luma;previewValid[p] = true;previewROI[p] = insideROI && admitted
+                    if focusCount>0 {previewLuma[p] = luma;previewValid[p] = true;previewROI[p] = insideROI && admitted}
                     if admitted { sourceBytes[o]=advByte(rgb.x);sourceBytes[o+1]=advByte(rgb.y);sourceBytes[o+2]=advByte(rgb.z) };sourceBytes[o+3]=255
-                    let selection = skinQualification(rgb,settings:settings,advanced:a)
                     let selected = insideROI && admitted && selection.selected
                     let gray = advClamp(luma)*0.35
                     if selected {

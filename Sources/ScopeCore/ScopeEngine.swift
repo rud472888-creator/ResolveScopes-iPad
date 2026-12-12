@@ -40,7 +40,7 @@ private struct DensityPlot {
 public enum ScopeEngine {
     /// Distribution arrays and the legacy CIE raster can be omitted by clients
     /// that never present them. Signal statistics and waveform peaks are unchanged.
-    public static func analyze(frame: VideoFrame, settings: ScopeSettings = ScopeSettings(), falseColorMapping: FalseColorMapping = .defaultIRE, selectionMask: ScopeSelectionMask? = nil, waveform: WaveformSettings = .init(), renderLegacyPlots:Bool = true, cie:CIEPlotSettings = .init(), collectCIETrace:Bool = true, renderLegacyCIE:Bool = true, collectDistributions:Bool = true, rasterizeWaveforms:Bool = true,rasterizeFalseColor:Bool = true,falseColorZone:Double?=nil,presentation:FalseColorPresentation?=nil) -> ScopeResult {
+    public static func analyze(frame: VideoFrame, settings: ScopeSettings = ScopeSettings(), falseColorMapping: FalseColorMapping = .defaultIRE, selectionMask: ScopeSelectionMask? = nil, waveform: WaveformSettings = .init(), renderLegacyPlots:Bool = true, cie:CIEPlotSettings = .init(), collectCIETrace:Bool = true, renderLegacyCIE:Bool = true, collectDistributions:Bool = true, rasterizeWaveforms:Bool = true,rasterizeFalseColor:Bool = true,falseColorZone:Double?=nil,presentation:FalseColorPresentation?=nil,sourcePreview:(()->ScopeBitmap)?=nil) -> ScopeResult {
         let started = ProcessInfo.processInfo.systemUptime
         var paradeOptions=WaveformSettings();paradeOptions.mode = .rgbParade;paradeOptions.trueRGBColors=true
         var wave=WaveformRenderer(settings:waveform,levels:settings.levels,rasterize:rasterizeWaveforms)
@@ -56,7 +56,9 @@ public enum ScopeEngine {
             catch { traceError=error.localizedDescription }
         }
         var stats = ScopeStatistics()
-        let preview = makePreview(frame: frame, settings: settings, mapping:falseColorMapping, selection:selectionMask,renderFalseColor:rasterizeFalseColor,zone:falseColorZone,presentation:presentation)
+        // Reuse the preceding finite sample only on an exact match.
+        // Accumulation order and the transfer function stay unchanged.
+        var lastRGB=SIMD3<Double>(repeating:.nan),lastNits=0.0
         var minRGB = SIMD3<Double>(repeating: .infinity), maxRGB = SIMD3<Double>(repeating: -.infinity), sumRGB = SIMD3<Double>.zero
         var minY = Double.infinity, maxY = -Double.infinity, sumY = 0.0, minNits = Double.infinity, maxNits = -Double.infinity, sumNits = 0.0
         var below = 0, above = 0, gamut = 0
@@ -78,7 +80,11 @@ public enum ScopeEngine {
                         guard raw.x.isFinite && raw.y.isFinite && raw.z.isFinite else { stats.invalidPixels += 1;if collectCIETrace { traceInvalidRGB += 1 };wave.breakContinuity();lastWaveX=nil;continue }
                         let rgb = SIMD3(ColorMath.normalize(raw.x,levels: settings.levels),ColorMath.normalize(raw.y,levels: settings.levels),ColorMath.normalize(raw.z,levels: settings.levels))
                         let luma = ColorMath.luma(rgb,space: settings.colorSpace)
-                        let nits = ColorMath.luminanceNits(rgb,space: settings.colorSpace,transfer: settings.transfer)
+                        if rgb != lastRGB {
+                            lastNits=ColorMath.luminanceNits(rgb,space:settings.colorSpace,transfer:settings.transfer)
+                            lastRGB=rgb
+                        }
+                        let nits=lastNits
                         stats.sampleCount += 1
                         minRGB = SIMD3(min(minRGB.x,rgb.x),min(minRGB.y,rgb.y),min(minRGB.z,rgb.z))
                         maxRGB = SIMD3(max(maxRGB.x,rgb.x),max(maxRGB.y,rgb.y),max(maxRGB.z,rgb.z))
@@ -135,6 +141,15 @@ public enum ScopeEngine {
             stats.minLuma = finiteFloat(minY); stats.maxLuma = finiteFloat(maxY); stats.meanLuma = finiteFloat(sumY/count)
             stats.minNits = minNits; stats.maxNits = maxNits; stats.meanNits = sumNits/count
             stats.belowBlackPercent = Double(below)/count*100; stats.aboveWhitePercent = Double(above)/count*100; stats.outOfGamutPercent = Double(gamut)/count*100
+        }
+        // A concurrent overlay may already have generated the exact same
+        // source preview. Join it after the numeric pass. The caller supplies
+        // the full-resolution false-color bitmap separately in this mode.
+        let preview:(ScopeBitmap,ScopeBitmap)
+        if !rasterizeFalseColor,let sourcePreview,frame.isValid {
+            preview=(sourcePreview(),ScopeBitmap(width:1,height:1,rgba:[0,0,0,255]))
+        } else {
+            preview=makePreview(frame: frame, settings: settings, mapping:falseColorMapping, selection:selectionMask,renderFalseColor:rasterizeFalseColor,zone:falseColorZone,presentation:presentation)
         }
         let peaks=wave.peaks
         let trace=collectCIETrace ? CIETrace(samples:traceSamples,selectedRGBCount:traceSelected,invalidRGBCount:traceInvalidRGB,invalidXYZCount:traceInvalidXYZ,sourceName:traceDefinition?.name ?? "",sourceTriangleXY:traceDefinition?.triangleXY ?? [],sourceWhiteXY:traceDefinition?.whiteXY ?? .zero,sourceWhiteName:traceDefinition?.whiteName ?? "",error:traceError):nil

@@ -158,10 +158,10 @@ public enum VectorScope {
             return VectorScopeTarget(name:name,rgb:rgb,position:position)
         }
     }
-    public static func analyze(frame:VideoFrame,settings:ScopeSettings=ScopeSettings(),vector:VectorScopeSettings=VectorScopeSettings(),selectionMask:ScopeSelectionMask?=nil)->VectorScopeResult {
+    public static func analyze(frame:VideoFrame,settings:ScopeSettings=ScopeSettings(),vector:VectorScopeSettings=VectorScopeSettings(),selectionMask:ScopeSelectionMask?=nil,renderedPlots:(()->[String:ScopeBitmap]?)?=nil)->VectorScopeResult {
         let start=ProcessInfo.processInfo.systemUptime,v=vector.effective
         let zoom=safeZoom(settings.vectorZoom)
-        var plots=(0..<(v.splitHML ? 4:1)).map { _ in Density() }
+        var plots=renderedPlots != nil ? []:(0..<(v.splitHML ? 4:1)).map { _ in Density() }
         var samples=0,invalid=0,outside=0,clamped=0
         var counts=[Int](repeating:0,count:3),alarms=[Int](repeating:0,count:3)
         var maximum=0.0,sampled=false
@@ -189,6 +189,7 @@ public enum VectorScope {
                     if position.x<0 || position.x>1 || position.y<0 || position.y>1 { outside+=1 }
                     let tolerance=settings.levels == .video ? 1e-7:0
                     if v.mode == .hsl,(rgb.x < -tolerance || rgb.x>1+tolerance || rgb.y < -tolerance || rgb.y>1+tolerance || rgb.z < -tolerance || rgb.z>1+tolerance) { clamped+=1 }
+                    guard renderedPlots == nil else {continue}
                     let color:SIMD3<Float>=v.colorize ? SIMD3(Float(unit(rgb.x)*0.8+0.2),Float(unit(rgb.y)*0.8+0.2),Float(unit(rgb.z)*0.8+0.2)):SIMD3(0.8,1,0.9)
                     let gain=v.splitHML ? bandGain(b,v):1
                     // Smooth local boost: 1+boost at neutral; approaches 1
@@ -200,7 +201,18 @@ public enum VectorScope {
             }
         }
         let gain=settings.gain.isFinite ? min(20,max(0.05,settings.gain)):1.8
-        return VectorScopeResult(combined:plots[0].bitmap(gain:gain),low:v.splitHML ? plots[1].bitmap(gain:gain):nil,mid:v.splitHML ? plots[2].bitmap(gain:gain):nil,high:v.splitHML ? plots[3].bitmap(gain:gain):nil,sampleCount:samples,invalidCount:invalid,lowCount:counts[0],midCount:counts[1],highCount:counts[2],maximumSaturationPercent:maximum,alarmCount:alarms.reduce(0,+),lowAlarmCount:alarms[0],midAlarmCount:alarms[1],highAlarmCount:alarms[2],outsidePlotCount:outside,hslClampedCount:clamped,sampled:sampled,transportDownsampled:frame.width != frame.sourceWidth || frame.height != frame.sourceHeight,sequence:frame.sequence,processingMS:(ProcessInfo.processInfo.systemUptime-start)*1000)
+        // Join an independent full-resolution renderer only after completing
+        // every statistic. A missing batch must still produce complete plots.
+        let images:[String:ScopeBitmap]
+        if let renderedPlots {
+            guard let result=renderedPlots(),result["combined"] != nil,
+                  !v.splitHML || (result["Low"] != nil && result["Mid"] != nil && result["High"] != nil)
+            else {return analyze(frame:frame,settings:settings,vector:vector,selectionMask:selectionMask)}
+            images=result
+        } else {
+            images=Dictionary(uniqueKeysWithValues:zip(["combined","Low","Mid","High"],plots.map{$0.bitmap(gain:gain)}))
+        }
+        return VectorScopeResult(combined:images["combined"]!,low:v.splitHML ? images["Low"]:nil,mid:v.splitHML ? images["Mid"]:nil,high:v.splitHML ? images["High"]:nil,sampleCount:samples,invalidCount:invalid,lowCount:counts[0],midCount:counts[1],highCount:counts[2],maximumSaturationPercent:maximum,alarmCount:alarms.reduce(0,+),lowAlarmCount:alarms[0],midAlarmCount:alarms[1],highAlarmCount:alarms[2],outsidePlotCount:outside,hslClampedCount:clamped,sampled:sampled,transportDownsampled:frame.width != frame.sourceWidth || frame.height != frame.sourceHeight,sequence:frame.sequence,processingMS:(ProcessInfo.processInfo.systemUptime-start)*1000)
     }
     private static func project(rgb:SIMD3<Double>,space:ColorSpace,mode:VectorScopeMode)->SIMD2<Double>? {
         guard finite(rgb) else { return nil }

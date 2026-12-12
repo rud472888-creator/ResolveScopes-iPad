@@ -1,3 +1,8 @@
+# Shared engine maintenance · 2026-12-12
+
+- Sync ScopeCore with the 1.35.0 desktop engine. Traverse the original overlay and sampling grids directly, reuse exact consecutive luminance results and support optional precomputed previews and vector plots.
+- Existing iPad callers keep their original rendering paths and output settings. The local analyzer checks and arm64 iOS typecheck passed. No iPad application release or installation is required.
+
 # Shared engine maintenance · 2026-10-23
 
 - Synchronized optional advanced-output/QC demand controls and sparse traversal with the Mac engine. Existing callers retain all outputs and QC by default; the iPad UI, receive transport and scope settings are unchanged. No new iPad app release or installation is required.
