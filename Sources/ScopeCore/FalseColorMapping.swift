@@ -149,12 +149,13 @@ public struct FalseColorMapping: Codable, Equatable, Sendable {
         let scale = min(1,min(960/Double(frame.width),540/Double(frame.height)))
         let width = max(1,Int(Double(frame.width)*scale)), height = max(1,Int(Double(frame.height)*scale))
         var pixels = [UInt8](repeating:0,count:width*height*4)
+        let framePixels=frame.rgba
         for y in 0..<height {
             let sourceY = min(frame.height-1,Int(Double(y)/scale))
             for x in 0..<width {
                 let sourceX = min(frame.width-1,Int(Double(x)/scale))
                 let input = (sourceY*frame.width+sourceX)*4, output = (y*width+x)*4
-                let rgb = SIMD3(Double(frame.rgba[input]),Double(frame.rgba[input+1]),Double(frame.rgba[input+2]))
+                let rgb = SIMD3(Double(framePixels[input]),Double(framePixels[input+1]),Double(framePixels[input+2]))
                 let color = color(forRGB:rgb,settings:settings).rgba8
                 pixels[output] = color.x; pixels[output+1] = color.y
                 pixels[output+2] = color.z; pixels[output+3] = color.w

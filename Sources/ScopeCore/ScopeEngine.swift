@@ -68,6 +68,7 @@ public enum ScopeEngine {
             let targetWidth = min(960,max(160,settings.sampleWidth)), targetHeight = targetWidth*9/16
             let xStep = max(1, Int(ceil(Double(bounds.x1-bounds.x0)/Double(targetWidth)))), yStep = max(1, Int(ceil(Double(bounds.y1-bounds.y0)/Double(targetHeight))))
             if bounds.x1 > bounds.x0 && bounds.y1 > bounds.y0 {
+                let framePixels=frame.rgba
                 for y in stride(from: bounds.y0, to: bounds.y1, by: yStep) {
                     wave.beginRow()
                     var lastWaveX:Int?
@@ -76,7 +77,7 @@ public enum ScopeEngine {
                         if let selectionMask, !selectionMask.includes(x:x,y:y,frameWidth:frame.width,frameHeight:frame.height) { wave.breakContinuity();lastWaveX=nil;continue }
                         if collectCIETrace { traceSelected += 1 }
                         let offset = (y*frame.width+x)*4
-                        let raw = SIMD3(Double(frame.rgba[offset]),Double(frame.rgba[offset+1]),Double(frame.rgba[offset+2]))
+                        let raw = SIMD3(Double(framePixels[offset]),Double(framePixels[offset+1]),Double(framePixels[offset+2]))
                         guard raw.x.isFinite && raw.y.isFinite && raw.z.isFinite else { stats.invalidPixels += 1;if collectCIETrace { traceInvalidRGB += 1 };wave.breakContinuity();lastWaveX=nil;continue }
                         let rgb = SIMD3(ColorMath.normalize(raw.x,levels: settings.levels),ColorMath.normalize(raw.y,levels: settings.levels),ColorMath.normalize(raw.z,levels: settings.levels))
                         let luma = ColorMath.luma(rgb,space: settings.colorSpace)
@@ -98,7 +99,7 @@ public enum ScopeEngine {
                         else { waveformRGB=rgb }
                         if let waveformRGB {
                             if waveform.enhancedRender,let previous=lastWaveX,x>previous+1,
-                               !waveformGapIsClear(frame:frame,roi:roiRaster,selection:selectionMask,filter:waveFilter,from:previous+1,to:x,y:y) { wave.breakContinuity() }
+                               !waveformGapIsClear(frame:frame,framePixels:framePixels,roi:roiRaster,selection:selectionMask,filter:waveFilter,from:previous+1,to:x,y:y) { wave.breakContinuity() }
                             wave.add(rgb:waveformRGB,space:settings.colorSpace,horizontal:horizontal)
                             lastWaveX=x
                         } else {
@@ -158,13 +159,13 @@ public enum ScopeEngine {
 
     /// Even pixels skipped by the sampled grid can break a connected strip.
     /// This avoids bridging a thin excluded/invalid column hidden between taps.
-    private static func waveformGapIsClear(frame:VideoFrame,roi:ScopeROIRasterGeometry,selection:ScopeSelectionMask?,filter:WaveformSignalSampler?,from:Int,to:Int,y:Int)->Bool {
+    private static func waveformGapIsClear(frame:VideoFrame,framePixels:[Float],roi:ScopeROIRasterGeometry,selection:ScopeSelectionMask?,filter:WaveformSignalSampler?,from:Int,to:Int,y:Int)->Bool {
         for x in from..<to {
             guard roi.contains(x:x,y:y),selection?.includes(x:x,y:y,frameWidth:frame.width,frameHeight:frame.height) ?? true else { return false }
             if let filter { guard filter.rgb(x:x,y:y) != nil else { return false } }
             else {
                 let i=(y*frame.width+x)*4
-                guard frame.rgba[i].isFinite,frame.rgba[i+1].isFinite,frame.rgba[i+2].isFinite else { return false }
+                guard framePixels[i].isFinite,framePixels[i+1].isFinite,framePixels[i+2].isFinite else { return false }
             }
         }
         return true
@@ -176,17 +177,18 @@ public enum ScopeEngine {
         let width = max(1,Int(Double(frame.width)*scale)), height = max(1,Int(Double(frame.height)*scale))
         var source = [UInt8](repeating:0,count:width*height*4), fc = source
         let display=presentation ?? .init(mode:zone == nil ? .original:.tvLogic,target:zone ?? 55,span:25)
+        let framePixels=frame.rgba
         for y in 0..<height {
             let sy = min(frame.height-1,Int((Double(y)+0.5)*Double(frame.height)/Double(height)))
             for x in 0..<width {
                 let sx = min(frame.width-1,Int((Double(x)+0.5)*Double(frame.width)/Double(width))), i = (sy*frame.width+sx)*4, o = (y*width+x)*4
-                let r = ColorMath.normalize(Double(frame.rgba[i]),levels:settings.levels), g = ColorMath.normalize(Double(frame.rgba[i+1]),levels:settings.levels), b = ColorMath.normalize(Double(frame.rgba[i+2]),levels:settings.levels)
+                let r = ColorMath.normalize(Double(framePixels[i]),levels:settings.levels), g = ColorMath.normalize(Double(framePixels[i+1]),levels:settings.levels), b = ColorMath.normalize(Double(framePixels[i+2]),levels:settings.levels)
                 source[o+3] = 255; fc[o+3] = 255
                 if let selection, !selection.includes(x:sx,y:sy,frameWidth:frame.width,frameHeight:frame.height) { continue }
                 if !r.isFinite || !g.isFinite || !b.isFinite { source[o]=255;source[o+2]=255;fc[o]=255;fc[o+2]=255;continue }
                 source[o]=byte(r);source[o+1]=byte(g);source[o+2]=byte(b)
                 guard renderFalseColor else {continue}
-                let c = (display.mode == .original ? mapping.color(forRGB:SIMD3(Double(frame.rgba[i]),Double(frame.rgba[i+1]),Double(frame.rgba[i+2])),settings:settings):display.color(ire:ColorMath.luma(SIMD3(r,g,b),space:settings.colorSpace)*100)).rgba8
+                let c = (display.mode == .original ? mapping.color(forRGB:SIMD3(Double(framePixels[i]),Double(framePixels[i+1]),Double(framePixels[i+2])),settings:settings):display.color(ire:ColorMath.luma(SIMD3(r,g,b),space:settings.colorSpace)*100)).rgba8
                 fc[o]=c.x;fc[o+1]=c.y;fc[o+2]=c.z;fc[o+3]=c.w
             }
         }

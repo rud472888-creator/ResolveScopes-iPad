@@ -1,3 +1,8 @@
+# Shared engine maintenance · 1.36.0 · 2026-12-12
+
+- Sync the shared Swift scope engine. Frames and bitmaps accept optional immutable storage. CPU analyzers obtain their pixel arrays once per pass. Luminance statistics can be evaluated on demand from retained samples.
+- iPad keeps its existing array inputs, display settings and analyzer. Local analyzer tests and arm64 iOS typechecking passed. The iPad app version is unchanged.
+
 # Shared engine maintenance · 2026-12-12
 
 - Sync ScopeCore with the 1.35.0 desktop engine. Traverse the original overlay and sampling grids directly, reuse exact consecutive luminance results and support optional precomputed previews and vector plots.

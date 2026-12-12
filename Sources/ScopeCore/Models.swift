@@ -1,9 +1,34 @@
 import Foundation
 
+/// Immutable full-resolution storage. Clients can retain a native surface
+/// without forcing an array conversion until a CPU-only operation needs it.
+public protocol FrameStorage: AnyObject, Sendable {
+    var floatCount:Int {get}
+    func pixels()->[Float]
+}
+
 public struct VideoFrame: Sendable {
     public var width: Int
     public var height: Int
-    public var rgba: [Float]
+    private var array:[Float]
+    public private(set) var storage:(any FrameStorage)?
+    public var rgba:[Float] {
+        @inline(__always) get { array.isEmpty ? (storage?.pixels() ?? array) : array }
+        set { storage=nil;array=newValue }
+        _modify {
+            if let storage {array=storage.pixels();self.storage=nil}
+            yield &array
+        }
+    }
+    public mutating func useStorage(_ value:any FrameStorage) {
+        storage=value;array=[]
+    }
+    public func materialized()->Self {
+        guard let storage else {return self}
+        var copy=self
+        copy.rgba=storage.pixels()
+        return copy
+    }
     public var sequence: UInt64
     public var timestampNS: UInt64
     public var timelineTime: Double
@@ -12,13 +37,13 @@ public struct VideoFrame: Sendable {
     public var timecode: FrameTimecode?
     public init(width: Int, height: Int, rgba: [Float], sequence: UInt64 = 0, timestampNS: UInt64 = 0, timelineTime: Double = 0, sourceWidth: Int = 0, sourceHeight: Int = 0, timecode: FrameTimecode? = nil) {
         self.timecode = timecode
-        self.width = width; self.height = height; self.rgba = rgba
+        self.width = width; self.height = height; self.array = rgba
         self.sequence = sequence; self.timestampNS = timestampNS; self.timelineTime = timelineTime
         self.sourceWidth = sourceWidth == 0 ? width : sourceWidth
         self.sourceHeight = sourceHeight == 0 ? height : sourceHeight
     }
     public var isValid: Bool {
-        width > 0 && height > 0 && width <= 16384 && height <= 16384 && rgba.count == width * height * 4
+        width > 0 && height > 0 && width <= 16384 && height <= 16384 && (storage?.floatCount ?? array.count) == width * height * 4
     }
 }
 
@@ -174,10 +199,37 @@ public struct ScopeSettings: Codable, Equatable, Sendable {
         cubeColorModel=try c.decodeIfPresent(CubeColorModel.self,forKey:.cubeColorModel) ?? .encodedRGB
     }
 }
-public struct ScopeBitmap: Sendable {
-    public let width: Int; public let height: Int; public let rgba: [UInt8]
-    public init(width: Int, height: Int, rgba: [UInt8]) { self.width = width; self.height = height; self.rgba = rgba }
+/// Immutable RGBA8 export. Native display paths can retain the same
+/// completed render and only copy bytes when an array is requested.
+public protocol BitmapStorage: AnyObject, Sendable {
+    func bytes()->[UInt8]
 }
+public struct ScopeBitmap: Sendable {
+    public let width: Int; public let height: Int
+    private let array:[UInt8]
+    public let storage:(any BitmapStorage)?
+    public var rgba:[UInt8] { storage?.bytes() ?? array }
+    public init(width: Int, height: Int, rgba: [UInt8]) {
+        self.width=width;self.height=height;array=rgba;storage=nil
+    }
+    public init(width:Int,height:Int,storage:any BitmapStorage) {
+        self.width=width;self.height=height;self.storage=storage;array=[]
+    }
+}
+/// SDR views report encoded levels. Keep the same immutable sample grid
+/// for exact transfer decoding when a nits readout or export requests it.
+private final class LuminanceCache:@unchecked Sendable {
+    private let lock=NSLock()
+    private var work:(@Sendable ()->SIMD3<Double>)?
+    private var result=SIMD3<Double>.zero
+    init(_ work:@escaping @Sendable ()->SIMD3<Double>) {self.work=work}
+    func value()->SIMD3<Double> {
+        lock.lock();defer {lock.unlock()}
+        if let work {result=work();self.work=nil}
+        return result
+    }
+}
+
 public struct ScopeStatistics: Sendable {
     public var sampleCount: Int = 0
     public var invalidPixels: Int = 0
@@ -187,9 +239,18 @@ public struct ScopeStatistics: Sendable {
     public var minLuma: Float = 0
     public var maxLuma: Float = 0
     public var meanLuma: Float = 0
-    public var minNits: Double = 0
-    public var maxNits: Double = 0
-    public var meanNits: Double = 0
+    private var pending:LuminanceCache?
+    private var luminance=SIMD3<Double>.zero
+    public mutating func deferLuminance(_ calculate:@escaping @Sendable ()->SIMD3<Double>) {
+        pending=LuminanceCache(calculate)
+    }
+    private var nits:SIMD3<Double> {
+        get {pending?.value() ?? luminance}
+        set {pending=nil;luminance=newValue}
+    }
+    public var minNits:Double {get {nits.x} set {nits.x=newValue}}
+    public var maxNits:Double {get {nits.y} set {nits.y=newValue}}
+    public var meanNits:Double {get {nits.z} set {nits.z=newValue}}
     public var belowBlackPercent: Double = 0
     public var aboveWhitePercent: Double = 0
     public var outOfGamutPercent: Double = 0
@@ -239,5 +300,27 @@ public struct ScopeSelectionMask: Sendable {
         guard isValid,frameWidth>0,frameHeight>0 else { return false }
         let mx=min(width-1,max(0,x*width/frameWidth)),my=min(height-1,max(0,y*height/frameHeight))
         return values[my*width+mx]>0
+    }
+}
+
+/// Assemble externally rendered live results without allocating unused plots.
+/// The renderer supplies the same statistics, geometry and mask conventions
+/// as the reference engines. Unsupported requests go through those engines.
+public enum LiveScopeResults {
+    private static let empty=ScopeBitmap(width:1,height:1,rgba:[0,0,0,255])
+    public static func signal(source:ScopeBitmap,stats:ScopeStatistics,minimum:Double?,maximum:Double?,sequence:UInt64,ms:Double)->ScopeResult {
+        let bins=[UInt32](repeating:0,count:256)
+        let peak=WaveformPeak(channel:"Y′",minimum:minimum,maximum:maximum)
+        return ScopeResult(source:source,waveform:empty,waveformPeaks:[peak],parade:empty,vectorscope:empty,histogram:empty,chromaticity:empty,cieTrace:nil,falseColor:empty,histogramR:bins,histogramG:bins,histogramB:bins,histogramY:bins,hueHistogram:bins,saturationHistogram:bins,cubePoints:[],stats:stats,sequence:sequence,processingMS:ms)
+    }
+    public static func vectors(frame:VideoFrame,plots:[String:ScopeBitmap],bands:SIMD3<Int>,invalid:Int,outside:Int,maximum:Double,sampled:Bool,ms:Double)->VectorScopeResult? {
+        guard let plot=plots["combined"] else {return nil}
+        return VectorScopeResult(combined:plot,low:plots["Low"],mid:plots["Mid"],high:plots["High"],sampleCount:bands.x+bands.y+bands.z,invalidCount:invalid,lowCount:bands.x,midCount:bands.y,highCount:bands.z,maximumSaturationPercent:maximum,alarmCount:0,lowAlarmCount:0,midAlarmCount:0,highAlarmCount:0,outsidePlotCount:outside,hslClampedCount:0,sampled:sampled,transportDownsampled:frame.width != frame.sourceWidth || frame.height != frame.sourceHeight,sequence:frame.sequence,processingMS:ms)
+    }
+    public static func skin(frame:VideoFrame,source:ScopeBitmap,overlay:ScopeBitmap,mask:[UInt8],mode:TwinPeaksMode,samples:Int,selected:Int,ms:Double)->AdvancedScopeResult {
+        var qc=FrameQCResult()
+        qc.receivedWidth=frame.width;qc.receivedHeight=frame.height;qc.sourceWidth=frame.sourceWidth;qc.sourceHeight=frame.sourceHeight
+        qc.transportDownsampled=frame.width != frame.sourceWidth || frame.height != frame.sourceHeight
+        return AdvancedScopeResult(satLuma:empty,skinTone:overlay,twinPeaks:empty,twinPeaksMode:mode,twinPeaksOutsidePlotCount:0,focusPeaking:source,skinMask:mask,focusMask:[UInt8](repeating:0,count:mask.count),maskWidth:source.width,maskHeight:source.height,spatialWaveformPoints:[],sampledPixelCount:samples,skinSelectedSampleCount:selected,qc:qc,sequence:frame.sequence,processingMS:ms)
     }
 }

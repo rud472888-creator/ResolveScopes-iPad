@@ -93,11 +93,12 @@ public enum HectorScope {
                 /// Both passes visit identical geometry in deterministic row
                 /// order. The second stops after the final desired valid rank.
                 func visit(_ body: (HectorScopePoint?) -> Bool) {
+                    let framePixels=frame.rgba
                     for y in stride(from: bounds.y0, to: bounds.y1, by: ys) {
                         for x in stride(from: bounds.x0, to: bounds.x1, by: xs) {
                             guard raster.contains(x: x, y: y), selectionMask?.includes(x: x, y: y, frameWidth: frame.width, frameHeight: frame.height) ?? true else { continue }
                             let i = (y*frame.width+x)*4
-                            let rgb = SIMD3(Double(frame.rgba[i]), Double(frame.rgba[i+1]), Double(frame.rgba[i+2]))
+                            let rgb = SIMD3(Double(framePixels[i]), Double(framePixels[i+1]), Double(framePixels[i+2]))
                             if !body(project(encodedRGB: rgb, settings: settings, colorize: hector.colorize)) { return }
                         }
                     }

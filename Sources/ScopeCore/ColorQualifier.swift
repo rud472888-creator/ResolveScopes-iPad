@@ -110,12 +110,13 @@ public enum ColorQualifier {
         var eligible = 0, selected = 0, invalid = 0
         let bounds = roi.bounds
         if bounds.width > 0 && bounds.height > 0 {
+            let framePixels=frame.rgba
             for y in bounds.y0..<bounds.y1 { for x in bounds.x0..<bounds.x1 {
                 guard roi.contains(x:x,y:y),intersecting?.includes(x:x,y:y,frameWidth:frame.width,frameHeight:frame.height) ?? true else { continue }
                 let offset = (y*frame.width+x)*4
-                let rgb = SIMD3(ColorMath.normalize(Double(frame.rgba[offset]),levels:settings.levels),
-                                ColorMath.normalize(Double(frame.rgba[offset+1]),levels:settings.levels),
-                                ColorMath.normalize(Double(frame.rgba[offset+2]),levels:settings.levels))
+                let rgb = SIMD3(ColorMath.normalize(Double(framePixels[offset]),levels:settings.levels),
+                                ColorMath.normalize(Double(framePixels[offset+1]),levels:settings.levels),
+                                ColorMath.normalize(Double(framePixels[offset+2]),levels:settings.levels))
                 guard rgb.x.isFinite,rgb.y.isFinite,rgb.z.isFinite else { invalid += 1; continue }
                 eligible += 1
                 guard valid else { continue }

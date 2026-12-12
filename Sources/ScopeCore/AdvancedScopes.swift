@@ -184,7 +184,7 @@ public enum AdvancedScopes {
         skinQualification(rgb,settings:settings,advanced:advanced).selected
     }
 
-    private static func skinQualification(_ rgb: SIMD3<Double>, settings: ScopeSettings, advanced a: AdvancedScopeSettings,knownLuma:Double?=nil) -> (selected:Bool,deviation:Double) {
+    public static func skinQualification(_ rgb: SIMD3<Double>, settings: ScopeSettings, advanced a: AdvancedScopeSettings,knownLuma:Double?=nil) -> (selected:Bool,deviation:Double) {
         guard rgb.x.isFinite,rgb.y.isFinite,rgb.z.isFinite else { return (false,0) }
         let y = knownLuma ?? ColorMath.luma(rgb,space:settings.colorSpace)
         let yr = advBounds(a.skinLumaMin,a.skinLumaMax,fallback:(0.05,0.95))
@@ -228,9 +228,10 @@ public enum AdvancedScopes {
         guard frame.isValid else { return ScopeSelectionMask(width:1,height:1,values:[0]) }
         let roi=settings.roiGeometry.raster(width:frame.width,height:frame.height)
         var values=[UInt8](repeating:0,count:frame.width*frame.height)
+        let framePixels=frame.rgba
         for y in 0..<frame.height { for x in 0..<frame.width {
             guard roi.contains(x:x,y:y),intersecting?.includes(x:x,y:y,frameWidth:frame.width,frameHeight:frame.height) ?? true else { continue }
-            let i=(y*frame.width+x)*4,raw=SIMD3(Double(frame.rgba[i]),Double(frame.rgba[i+1]),Double(frame.rgba[i+2]))
+            let i=(y*frame.width+x)*4,raw=SIMD3(Double(framePixels[i]),Double(framePixels[i+1]),Double(framePixels[i+2]))
             guard raw.x.isFinite,raw.y.isFinite,raw.z.isFinite else { continue }
             let rgb=SIMD3(ColorMath.normalize(raw.x,levels:settings.levels),ColorMath.normalize(raw.y,levels:settings.levels),ColorMath.normalize(raw.z,levels:settings.levels))
             if skinQualification(rgb,settings:settings,advanced:advanced).selected { values[y*frame.width+x]=255 }
@@ -287,6 +288,7 @@ public enum AdvancedScopes {
         let bothColumns=allColumns.filter {x in
             previewX[x]>=0 || (x>=bounds.x0 && x<bounds.x1 && (x-bounds.x0)%xStep==0)
         }
+        let framePixels=frame.rgba
         for y in 0..<frame.height {
             let sampledRow=y>=bounds.y0 && y<bounds.y1 && (y-bounds.y0)%yStep == 0
             if !inspectInPass && previewY[y]<0 && !sampledRow {continue}
@@ -302,7 +304,7 @@ public enum AdvancedScopes {
                 let px = previewX[x],py = previewY[y],preview = px>=0 && py>=0
                 if !inspectInPass && !sample && !preview {continue}
                 let i=(y*frame.width+x)*4
-                let raw=SIMD3(Double(frame.rgba[i]),Double(frame.rgba[i+1]),Double(frame.rgba[i+2]))
+                let raw=SIMD3(Double(framePixels[i]),Double(framePixels[i+1]),Double(framePixels[i+2]))
                 let finite=raw.x.isFinite && raw.y.isFinite && raw.z.isFinite
                 if !finite {
                     if inspect { qc.invalidPixelCount += 1 }
@@ -399,10 +401,11 @@ public enum AdvancedScopes {
         let blackThreshold=advClamp(a.blackThreshold,0,1,fallback:0.01)
         var rows=[Int](repeating:0,count:frame.height),cols=[Int](repeating:0,count:frame.width),blackPixelCount=0
         var minY=Double.infinity,maxY = -Double.infinity,sumY=0.0
+        let framePixels=frame.rgba
         for y in 0..<frame.height { for x in 0..<frame.width {
             let inspect=a.qcFullFrame || (roiRaster.contains(x:x,y:y) && (x-bounds.x0)%xStep == 0 && (y-bounds.y0)%yStep == 0)
             if inspect { qc.inspectedPixelCount+=1 }
-            let i=(y*frame.width+x)*4,raw=SIMD3(Double(frame.rgba[i]),Double(frame.rgba[i+1]),Double(frame.rgba[i+2]))
+            let i=(y*frame.width+x)*4,raw=SIMD3(Double(framePixels[i]),Double(framePixels[i+1]),Double(framePixels[i+2]))
             guard raw.x.isFinite,raw.y.isFinite,raw.z.isFinite else { if inspect { qc.invalidPixelCount+=1 };continue }
             let rgb=SIMD3(ColorMath.normalize(raw.x,levels:settings.levels),ColorMath.normalize(raw.y,levels:settings.levels),ColorMath.normalize(raw.z,levels:settings.levels))
             if max(abs(rgb.x),max(abs(rgb.y),abs(rgb.z)))<=blackThreshold { rows[y]+=1;cols[x]+=1;blackPixelCount+=1 }

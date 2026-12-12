@@ -156,9 +156,10 @@ public enum GamutScope {
         var minNits=Double.infinity,maxNits = -Double.infinity,sumNits=0.0
         var minimum=SIMD3<Double>(repeating:.infinity),maximum=SIMD3<Double>(repeating: -.infinity)
         let roiRaster=settings.roiGeometry.raster(width:frame.width,height:frame.height)
+        let framePixels=frame.rgba
         for y in 0..<h { for x in 0..<w {
             let sx=min(frame.width-1,Int((Double(x)+0.5)*Double(frame.width)/Double(w))),sy=min(frame.height-1,Int((Double(y)+0.5)*Double(frame.height)/Double(h))),i=(sy*frame.width+sx)*4,o=(y*w+x)*4
-            let rgb=SIMD3(Double(frame.rgba[i]),Double(frame.rgba[i+1]),Double(frame.rgba[i+2]))
+            let rgb=SIMD3(Double(framePixels[i]),Double(framePixels[i+1]),Double(framePixels[i+2]))
             let normalized=SIMD3(ColorMath.normalize(rgb.x,levels:settings.levels),ColorMath.normalize(rgb.y,levels:settings.levels),ColorMath.normalize(rgb.z,levels:settings.levels))
             let gray=gamutByte(ColorMath.luma(normalized,space:settings.colorSpace))
             bytes[o]=gray;bytes[o+1]=gray;bytes[o+2]=gray;bytes[o+3]=255

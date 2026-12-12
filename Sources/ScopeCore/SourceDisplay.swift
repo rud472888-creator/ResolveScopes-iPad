@@ -79,19 +79,20 @@ public enum SourceDisplay {
         let focusOpacity=finiteClamp(display.focusOpacity,low:0,high:1,fallback:0.85)
         let a=display.zebraLower.isFinite ? display.zebraLower:90,b=display.zebraUpper.isFinite ? display.zebraUpper:100
         let lower=min(a,b),upper=max(a,b),stripeWidth=max(1,min(32,display.zebraStripeWidth))
+        let framePixels=frame.rgba, alternatePixels=alternate?.rgba
         for y in 0..<height { for x in 0..<width {
             let sx=min(frame.width-1,Int((Double(x)+0.5)*Double(frame.width)/Double(width)))
             let sy=min(frame.height-1,Int((Double(y)+0.5)*Double(frame.height)/Double(height)))
             let i=(sy*frame.width+sx)*4,o=(y*width+x)*4
             output[o+3]=255
             guard selectionMask?.includes(x:sx,y:sy,frameWidth:frame.width,frameHeight:frame.height) ?? true else { continue }
-            let raw=SIMD3(Double(frame.rgba[i]),Double(frame.rgba[i+1]),Double(frame.rgba[i+2]))
+            let raw=SIMD3(Double(framePixels[i]),Double(framePixels[i+1]),Double(framePixels[i+2]))
             guard raw.x.isFinite,raw.y.isFinite,raw.z.isFinite else {
                 output[o]=255;output[o+2]=255;continue
             }
             let rgb=SIMD3(ColorMath.normalize(raw.x,levels:settings.levels),ColorMath.normalize(raw.y,levels:settings.levels),ColorMath.normalize(raw.z,levels:settings.levels))
             let yPrime=ColorMath.luma(rgb,space:settings.colorSpace)
-            let displayRGB=alternate.map { SIMD3(Double($0.rgba[i]),Double($0.rgba[i+1]),Double($0.rgba[i+2])) } ?? rgb
+            let displayRGB=alternatePixels.map { SIMD3(Double($0[i]),Double($0[i+1]),Double($0[i+2])) } ?? rgb
             guard displayRGB.x.isFinite,displayRGB.y.isFinite,displayRGB.z.isFinite else { output[o]=255;output[o+2]=255;continue }
             let previewRGB=display.chromaBoostEnabled ? chromaBoostedRGB(displayRGB,space:displayColorSpace ?? settings.colorSpace,amount:display.chromaBoostAmount):displayRGB
             var color:SIMD3<Double>

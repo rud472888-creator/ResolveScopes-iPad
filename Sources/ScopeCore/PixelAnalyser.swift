@@ -74,6 +74,7 @@ public enum PixelAnalyser {
         let clamped=centerValid && (normalizedCenter.x<0 || normalizedCenter.x>1 || normalizedCenter.y<0 || normalizedCenter.y>1)
         var cells=[PixelAnalyserCell]();cells.reserveCapacity(columns*rows)
         var valid=0,outside=0,invalidRGB=0,invalidMeasurement=0,eotfClamped=0
+        let framePixels=frame.rgba
         for row in 0..<rows { for column in 0..<columns {
             guard let center else {
                 cells.append(PixelAnalyserCell(column:column,row:row,coordinate:nil,state:frameValid ? .invalidCenter:.unavailableFrame,frameRGB:nil,values:[],eotfClamped:false));continue
@@ -84,7 +85,7 @@ public enum PixelAnalyser {
                 cells.append(PixelAnalyserCell(column:column,row:row,coordinate:coordinate,state:.outsideFrame,frameRGB:nil,values:[],eotfClamped:false));continue
             }
             let i=(coordinate.y*frame.width+coordinate.x)*4
-            let raw=SIMD3(Double(frame.rgba[i]),Double(frame.rgba[i+1]),Double(frame.rgba[i+2]))
+            let raw=SIMD3(Double(framePixels[i]),Double(framePixels[i+1]),Double(framePixels[i+2]))
             let rgb=SIMD3(ColorMath.normalize(raw.x,levels:settings.levels),ColorMath.normalize(raw.y,levels:settings.levels),ColorMath.normalize(raw.z,levels:settings.levels))
             let inputFinite=finite(raw)
             let values:[Double]

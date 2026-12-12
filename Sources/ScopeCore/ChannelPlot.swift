@@ -85,10 +85,11 @@ public enum ChannelPlot {
             let xs=max(1,Int(ceil(Double(roi.x1-roi.x0)/Double(quality)))),ys=max(1,Int(ceil(Double(roi.y1-roi.y0)/Double(qualityHeight))))
             sampled=xs>1 || ys>1
             if roi.x1>roi.x0 && roi.y1>roi.y0 {
+                let framePixels=frame.rgba
                 for y in stride(from:roi.y0,to:roi.y1,by:ys) { for x in stride(from:roi.x0,to:roi.x1,by:xs) {
                     guard roiRaster.contains(x:x,y:y) else { continue }
                     guard selectionMask?.includes(x:x,y:y,frameWidth:frame.width,frameHeight:frame.height) ?? true else { continue }
-                    let i=(y*frame.width+x)*4,rgb=SIMD3(Double(frame.rgba[i]),Double(frame.rgba[i+1]),Double(frame.rgba[i+2]))
+                    let i=(y*frame.width+x)*4,rgb=SIMD3(Double(framePixels[i]),Double(framePixels[i+1]),Double(framePixels[i+2]))
                     guard let p=project(encodedRGB:rgb,settings:settings,pair:plot.pair) else { invalid+=1;continue }
                     samples+=1;minimum=SIMD2(min(minimum.x,p.x),min(minimum.y,p.y));maximum=SIMD2(max(maximum.x,p.x),max(maximum.y,p.y))
                     let tolerance=settings.levels == .video ? 1e-7:0

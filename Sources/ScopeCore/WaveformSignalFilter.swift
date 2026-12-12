@@ -15,9 +15,10 @@ public enum WaveformSignalFilter {
     public static func sampleRGB(frame:VideoFrame,levels:SignalLevels = .full,x:Int,y:Int)->SIMD3<Double>? {
         guard frame.isValid,x>=0,x<frame.width,y>=0,y<frame.height else { return nil }
         var result=SIMD3<Double>.zero
+        let framePixels=frame.rgba
         for dy in -1...1 { for dx in -3...3 {
             let sx=min(frame.width-1,max(0,x+dx)),sy=min(frame.height-1,max(0,y+dy)),i=(sy*frame.width+sx)*4
-            let raw=SIMD3(Double(frame.rgba[i]),Double(frame.rgba[i+1]),Double(frame.rgba[i+2]))
+            let raw=SIMD3(Double(framePixels[i]),Double(framePixels[i+1]),Double(framePixels[i+2]))
             guard raw.x.isFinite,raw.y.isFinite,raw.z.isFinite else { return nil }
             let rgb=SIMD3(ColorMath.normalize(raw.x,levels:levels),ColorMath.normalize(raw.y,levels:levels),ColorMath.normalize(raw.z,levels:levels))
             result+=rgb*(horizontalCoefficients[dx+3]*verticalCoefficients[dy+1])
@@ -55,8 +56,9 @@ final class WaveformSignalSampler {
     }
     private func horizontalRow(_ y:Int)->Row {
         var normalized=[SIMD3<Double>](repeating:.zero,count:frame.width),valid=[Bool](repeating:false,count:frame.width)
+        let framePixels=frame.rgba
         for x in 0..<frame.width {
-            let i=(y*frame.width+x)*4,raw=SIMD3(Double(frame.rgba[i]),Double(frame.rgba[i+1]),Double(frame.rgba[i+2]))
+            let i=(y*frame.width+x)*4,raw=SIMD3(Double(framePixels[i]),Double(framePixels[i+1]),Double(framePixels[i+2]))
             guard raw.x.isFinite,raw.y.isFinite,raw.z.isFinite else { continue }
             normalized[x]=SIMD3(ColorMath.normalize(raw.x,levels:levels),ColorMath.normalize(raw.y,levels:levels),ColorMath.normalize(raw.z,levels:levels));valid[x]=true
         }
